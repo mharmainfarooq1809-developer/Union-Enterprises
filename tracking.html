@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tracking | Union Enterprises</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* Same base styles as previous pages */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Inter', sans-serif; transition: background 0.2s, color 0.2s; background: #0B1120; color: #f1f5f9; }
+        body.light { background: #f3f4f6; color: #0f172a; }
+        .app-container { display: flex; min-height: 100vh; }
+        .sidebar { width: 280px; background: rgba(15,23,42,0.95); backdrop-filter: blur(12px); border-right: 1px solid rgba(255,255,255,0.08); padding: 24px 16px; position: fixed; height: 100vh; overflow-y: auto; }
+        body.light .sidebar { background: white; border-right-color: #e2e8f0; }
+        .logo { font-size: 1.5rem; font-weight: 700; margin-bottom: 4px; }
+        .logo-sub { font-size: 0.7rem; opacity: 0.6; margin-bottom: 24px; }
+        .nav-section { margin-bottom: 24px; }
+        .nav-section-title { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1px; opacity: 0.5; margin-bottom: 12px; font-weight: 600; }
+        .nav-item { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; cursor: pointer; transition: 0.2s; text-decoration: none; color: #94a3b8; font-size: 0.9rem; }
+        .nav-item:hover, .nav-item.active { background: rgba(255,255,255,0.1); color: white; }
+        body.light .nav-item:hover, body.light .nav-item.active { background: #e2e8f0; color: #0f172a; }
+        .main-content { margin-left: 280px; flex: 1; padding: 20px; }
+        .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+        body.light .top-bar { border-bottom-color: #e2e8f0; }
+        .page-title { font-size: 1.8rem; font-weight: 600; }
+        .user-menu { display: flex; align-items: center; gap: 16px; }
+        .theme-toggle, .logout-btn { cursor: pointer; padding: 6px 12px; border-radius: 2rem; background: rgba(255,255,255,0.05); border: none; color: inherit; }
+        .logout-btn { background: #ef444420; color: #ef4444; }
+        .glass-card { background: rgba(15,23,42,0.7); backdrop-filter: blur(12px); border-radius: 1rem; border: 1px solid rgba(255,255,255,0.08); padding: 20px; transition: 0.2s; }
+        body.light .glass-card { background: white; border-color: #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
+        .timeline-steps { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+        .timeline-step { padding: 8px 16px; border-radius: 20px; background: rgba(255,255,255,0.05); }
+        .timeline-step.active { background: #10b981; color: white; }
+        input, button { padding: 8px 16px; border-radius: 2rem; border: none; }
+        input { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: inherit; width: 300px; }
+        @media (max-width: 768px) { .sidebar { transform: translateX(-100%); position: fixed; z-index: 1000; } .main-content { margin-left: 0; } }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <div class="sidebar">
+            <div class="logo">Union Enterprises</div><div class="logo-sub">Client Portal</div>
+            <div class="nav-section"><div class="nav-section-title">MAIN</div><a href="dashboard.html" class="nav-item">📊 Dashboard</a></div>
+            <div class="nav-section"><div class="nav-section-title">SHIPMENTS</div><a href="shipments.html" class="nav-item">📦 My Shipments</a><a href="new-shipment.html" class="nav-item">➕ New Shipment</a><a href="tracking.html" class="nav-item active">📍 Tracking</a></div>
+            <div class="nav-section"><div class="nav-section-title">DOCUMENTS</div><a href="documents.html" class="nav-item">📄 Documents</a></div>
+            <div class="nav-section"><div class="nav-section-title">FINANCE</div><a href="payments.html" class="nav-item">💰 Payments</a><a href="invoices.html" class="nav-item">🧾 Invoices</a></div>
+            <div class="nav-section"><div class="nav-section-title">ACCOUNT</div><a href="settings.html" class="nav-item">⚙️ Settings</a></div>
+            <div class="nav-section"><div class="nav-section-title">SUPPORT</div><a href="support.html" class="nav-item">📞 Support</a></div>
+        </div>
+        <div class="main-content">
+            <div class="top-bar"><h1 class="page-title">Track Container</h1><div class="user-menu"><button class="theme-toggle" onclick="toggleTheme()">🌙 Dark</button><button class="logout-btn" onclick="logout()">Logout</button></div></div>
+            <div class="glass-card">
+                <label>Container Number:</label>
+                <input type="text" id="containerInput" placeholder="e.g., MSCU-789123">
+                <button onclick="trackContainer()">Track</button>
+                <div id="trackResult" style="margin-top: 20px;"></div>
+            </div>
+        </div>
+    </div>
+    <script>
+        function getData() { return JSON.parse(localStorage.getItem('union_client_data')); }
+        function trackContainer() {
+            const container = document.getElementById('containerInput').value.trim();
+            const data = getData();
+            const shipment = data.shipments.find(s => s.container === container);
+            const resultDiv = document.getElementById('trackResult');
+            if (!shipment) { resultDiv.innerHTML = '<p>Container not found</p>'; return; }
+            const steps = ["Processing","Loaded","In Transit","Arrived","Cleared"];
+            let currentIndex = steps.indexOf(shipment.status);
+            if (currentIndex === -1) currentIndex = 0;
+            resultDiv.innerHTML = `
+                <div class="glass-card" style="margin-top:10px">
+                    <h3>Shipment: ${shipment.id}</h3>
+                    <p>Product: ${shipment.product}</p>
+                    <p>Origin: ${shipment.origin} → Destination: ${shipment.destination}</p>
+                    <div class="timeline-steps">${steps.map((step, idx) => `<div class="timeline-step ${idx <= currentIndex ? 'active' : ''}">${step}</div>`).join('')}</div>
+                    <p>Current Status: <strong>${shipment.status}</strong></p>
+                </div>
+            `;
+        }
+        function initTheme() { const saved = localStorage.getItem('client_theme'); if (saved === 'light') { document.body.classList.add('light'); document.body.classList.remove('dark'); document.querySelector('.theme-toggle').textContent = '☀️ Light'; } else { document.body.classList.add('dark'); document.body.classList.remove('light'); document.querySelector('.theme-toggle').textContent = '🌙 Dark'; } }
+        function toggleTheme() { if (document.body.classList.contains('dark')) { document.body.classList.remove('dark'); document.body.classList.add('light'); localStorage.setItem('client_theme', 'light'); document.querySelector('.theme-toggle').textContent = '☀️ Light'; } else { document.body.classList.remove('light'); document.body.classList.add('dark'); localStorage.setItem('client_theme', 'dark'); document.querySelector('.theme-toggle').textContent = '🌙 Dark'; } }
+        function logout() { localStorage.removeItem('union_client_auth'); window.location.href = 'login.html'; }
+        if (!localStorage.getItem('union_client_auth')) localStorage.setItem('union_client_auth', JSON.stringify({ email: 'john@example.com' }));
+        if (!localStorage.getItem('union_client_data')) { let defaultData = { profile: { name: "John Client", email: "john@example.com", company: "ABC Imports" }, shipments: [{ id: "SH-1001", product: "Electronics", quantity: 500, origin: "Shanghai", destination: "Karachi", status: "In Transit", date: "2025-03-01", container: "MSCU-789123", method: "Sea" }], documents: [], payments: [], invoices: [] }; localStorage.setItem('union_client_data', JSON.stringify(defaultData)); }
+        initTheme();
+    </script>
+</body>
+</html>
