@@ -1,464 +1,624 @@
+<?php
+// index.php - Modern Login/Register Portal (connected to existing database)
+session_start();
+require_once 'includes/db.php'; // your database connection
+
+$error_message = '';
+$success_message = '';
+
+// Handle AJAX requests for login/register
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_REQUESTED_WITH']) && $_SERVER['HTTP_X_REQUESTED_WITH'] === 'XMLHttpRequest') {
+    header('Content-Type: application/json');
+    $action = $_POST['action'] ?? '';
+    
+    if ($action === 'login') {
+        $email = trim($_POST['email'] ?? '');
+        $password = $_POST['password'] ?? '';
+        
+        if (empty($email) || empty($password)) {
+            echo json_encode(['success' => false, 'message' => 'Please fill all fields']);
+            exit;
+        }
+        
+        $stmt = $conn->prepare("SELECT id, name, email, password, role FROM users WHERE email = ?");
+        $stmt->bind_param("s", $email);
+        $stmt->execute();
+        $result = $stmt->get_result();
+        $user = $result->fetch_assoc();
+        
+        if ($user && password_verify($password, $user['password'])) {
+            $_SESSION['user_id'] = $user['id'];
+            $_SESSION['user_name'] = $user['name'];
+            $_SESSION['user_email'] = $user['email'];
+            $_SESSION['user_role'] = $user['role'];
+            
+            // Determine redirect based on role
+            $redirect = ($user['role'] === 'admin') ? 'admin/dashboard.php' : 'my_orders.php';
+            echo json_encode(['success' => true, 'redirect' => $redirect]);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'Invalid email or password']);
+        }
+        $stmt->close();
+        exit;
+    }
+    
+    if ($action === 'register') {
+        $fullname = trim($_POST['fullname'] ?? '');
+        $company = trim($_POST['company'] ?? '');
+        $phone = trim($_POST['phone'] ?? '');
+        $email = trim($_POST['email'] ?? '');
+        $password = $_POST['password'] ?? '';
+        $confirm_password = $_POST['confirm_password'] ?? '';
+        $role = $_POST['role'] ?? 'client'; // default role
+        
+        // Validation
+        if (empty($fullname) || empty($email) || empty($password)) {
+            echo json_encode(['success' => false, 'message' => 'Please fill all required fields']);
+            exit;
+        }
+        if ($password !== $confirm_password) {
+            echo json_encode(['success' => false, 'message' => 'Passwords do not match']);
+            exit;
+        }
+        if (strlen($password) < 6) {
+            echo json_encode(['success' => false, 'message' => 'Password must be at least 6 characters']);
+            exit;
+        }
+        
+        // Check if email already exists
+        $check = $conn->prepare("SELECT id FROM users WHERE email = ?");
+        $check->bind_param("s", $email);
+        $check->execute();
+        $check->store_result();
+        if ($check->num_rows > 0) {
+            echo json_encode(['success' => false, 'message' => 'Email already registered']);
+            $check->close();
+            exit;
+        }
+        $check->close();
+        
+        $hashed_password = password_hash($password, PASSWORD_DEFAULT);
+        $stmt = $conn->prepare("INSERT INTO users (name, email, password, role, company, phone) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmt->bind_param("ssssss", $fullname, $email, $hashed_password, $role, $company, $phone);
+        
+        if ($stmt->execute()) {
+            echo json_encode(['success' => true, 'message' => 'Registration successful! Please login.']);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'Registration failed: ' . $conn->error]);
+        }
+        $stmt->close();
+        exit;
+    }
+    
+    echo json_encode(['success' => false, 'message' => 'Invalid action']);
+    exit;
+}
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Union Enterprises | Seamless Access</title>
-    
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: { sans: ['Inter', 'sans-serif'] },
-                    colors: {
-                        union: { blue: '#0B1F3A', dark: '#061121', gold: '#D4AF37', goldHover: '#F3E5AB' }
-                    },
-                    animation: {
-                        'fade-in': 'fadeIn 1s ease-out forwards',
-                        'slide-up': 'slideUp 0.8s ease-out forwards',
-                        'float': 'float 6s ease-in-out infinite',
-                    },
-                    keyframes: {
-                        fadeIn: { '0%': { opacity: 0 }, '100%': { opacity: 1 } },
-                        slideUp: { '0%': { opacity: 0, transform: 'translateY(30px)' }, '100%': { opacity: 1, transform: 'translateY(0)' } },
-                        float: { '0%, 100%': { transform: 'translateY(0)' }, '50%': { transform: 'translateY(-15px)' } }
-                    }
-                }
-            }
-        }
-    </script>
-
-    <style>
-        input:-webkit-autofill,
-        input:-webkit-autofill:hover, 
-        input:-webkit-autofill:focus, 
-        input:-webkit-autofill:active{
-            -webkit-box-shadow: 0 0 0 30px #0f294d inset !important;
-            -webkit-text-fill-color: white !important;
-            transition: background-color 5000s ease-in-out 0s;
-        }
-        
-        .glass-panel {
-            background: rgba(255, 255, 255, 0.05);
-            backdrop-filter: blur(16px);
-            -webkit-backdrop-filter: blur(16px);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .form-view {
-            transition: opacity 0.4s ease, transform 0.4s ease;
-        }
-        .form-hidden {
-            opacity: 0;
-            pointer-events: none;
-            position: absolute;
-            transform: translateY(10px);
-            visibility: hidden;
-        }
-        .form-active {
-            opacity: 1;
-            pointer-events: auto;
-            position: relative;
-            transform: translateY(0);
-            visibility: visible;
-        }
-        
-        /* Seamless video background container */
-        .video-container {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: -2;
-            overflow: hidden;
-        }
-        .video-container video {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            transition: opacity 1.5s ease-in-out;
-        }
-        .video-fade {
-            opacity: 1;
-        }
-        .video-hidden {
-            opacity: 0;
-        }
-        .overlay {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.65);
-            z-index: -1;
-        }
-        .toast {
-            position: fixed;
-            bottom: 30px;
-            right: 30px;
-            background: rgba(0,0,0,0.8);
-            backdrop-filter: blur(8px);
-            padding: 12px 20px;
-            border-radius: 40px;
-            border-left: 4px solid #D4AF37;
-            z-index: 1000;
-            font-size: 0.875rem;
-            pointer-events: none;
-            transition: opacity 0.3s;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Global Trade & Shipment Management System | Union Enterprises</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+    font-family:'Inter',sans-serif;
+}
+:root{
+    --black:#0F0F0F;
+    --dark:#161616;
+    --card:#1D1D1D;
+    --border:#2F2F2F;
+    --white:#FFFFFF;
+    --text:#B5B5B5;
+}
+body{
+    background:#0F0F0F;
+    min-height:100vh;
+    overflow-x:hidden;
+}
+.container{
+    display:flex;
+    min-height:100vh;
+    align-items:stretch;
+}
+.left{
+    width:50%;
+    padding:60px;
+    background:linear-gradient(135deg, #0F0F0F, #161616, #222);
+    color:white;
+    position:relative;
+    display:flex;
+    flex-direction:column;
+    overflow-y:auto;
+}
+.left::before{
+    content:'';
+    position:absolute;
+    inset:0;
+    background:radial-gradient(circle at top right, rgba(255,255,255,.05), transparent 40%);
+    pointer-events: none;
+}
+.logo{
+    font-size:22px;
+    font-weight:800;
+    margin-bottom:70px;
+}
+.badge{
+    display:inline-block;
+    padding:10px 18px;
+    border-radius:30px;
+    background:rgba(255,255,255,.06);
+    border:1px solid rgba(255,255,255,.08);
+    margin-bottom:30px;
+    font-size:13px;
+    width:fit-content;
+}
+h1{
+    font-size:52px;
+    line-height:1.15;
+    margin-bottom:20px;
+}
+.description{
+    color:#cfcfcf;
+    max-width:600px;
+    line-height:1.7;
+    margin-bottom:35px;
+}
+.features{
+    list-style:none;
+}
+.features li{
+    margin-bottom:15px;
+    color:white;
+}
+.stats{
+    display:flex;
+    gap:20px;
+    margin-top:50px;
+}
+.stat-box{
+    background:rgba(255,255,255,.05);
+    border:1px solid rgba(255,255,255,.08);
+    backdrop-filter:blur(10px);
+    border-radius:18px;
+    padding:20px;
+    flex:1;
+}
+.stat-box h2{
+    font-size:28px;
+}
+.stat-box p{
+    color:#b8b8b8;
+    margin-top:5px;
+}
+.global-trade-map{
+    margin-top:50px;
+    background:rgba(255,255,255,.02);
+    border:1px solid rgba(255,255,255,.06);
+    border-radius:24px;
+    padding:25px;
+    position:relative;
+    z-index:2;
+}
+.map-header{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    margin-bottom:25px;
+}
+.map-title{
+    font-size:13px;
+    font-weight:700;
+    letter-spacing:1px;
+    display:flex;
+    align-items:center;
+    gap:10px;
+}
+.map-status-dot{
+    width:8px;
+    height:8px;
+    background:#00FF66;
+    border-radius:50%;
+    box-shadow:0 0 12px #00FF66;
+    animation:mapPulse 2s infinite ease-in-out;
+}
+.map-legend{
+    font-size:11px;
+    color:#888;
+}
+@keyframes mapPulse{
+    0%{transform:scale(0.9); opacity:0.5;}
+    50%{transform:scale(1.1); opacity:1;}
+    100%{transform:scale(0.9); opacity:0.5;}
+}
+@keyframes dash{
+    to{stroke-dashoffset:-40;}
+}
+.trade-route{
+    stroke-dasharray:6,4;
+    animation:dash 5s linear infinite;
+}
+.right{
+    width:50%;
+    display:flex;
+    align-items:flex-start;
+    justify-content:center;
+    padding:20px;
+    min-height:100vh;
+}
+.auth-card{
+    width:500px;
+    max-width:100%;
+    background:rgba(255,255,255,.05);
+    backdrop-filter:blur(20px);
+    border:1px solid rgba(255,255,255,.08);
+    border-radius:28px;
+    padding:40px;
+    position:relative;
+    overflow:hidden;
+    margin-top:80px;  /* pushes card up from top */
+}
+.auth-card::before{
+    content:'';
+    position:absolute;
+    width:250px;
+    height:250px;
+    border-radius:50%;
+    background:rgba(255,255,255,.03);
+    top:-120px;
+    right:-120px;
+}
+.tabs{
+    display:flex;
+    background:#1B1B1B;
+    border-radius:14px;
+    padding:5px;
+    margin-bottom:30px;
+}
+.tabs button{
+    flex:1;
+    border:none;
+    background:transparent;
+    color:#999;
+    padding:14px;
+    border-radius:10px;
+    cursor:pointer;
+    transition:.3s;
+}
+.tabs button.active{
+    background:white;
+    color:black;
+    font-weight:600;
+}
+.heading{
+    margin-bottom:25px;
+}
+.heading h2{
+    color:white;
+    margin-bottom:8px;
+}
+.heading p{
+    color:#B5B5B5;
+}
+.input-group{
+    margin-bottom:18px;
+}
+.input-group label{
+    display:block;
+    color:white;
+    margin-bottom:8px;
+}
+.input-group input{
+    width:100%;
+    height:56px;
+    background:transparent;
+    border:1px solid #3A3A3A;
+    border-radius:12px;
+    padding:0 16px;
+    color:white;
+    font-size:14px;
+}
+.input-group input:focus{
+    outline:none;
+    border-color:white;
+    box-shadow:0 0 20px rgba(255,255,255,.12);
+}
+.roles{
+    display:flex;
+    gap:12px;
+    margin-bottom:20px;
+}
+.role-card{
+    flex:1;
+    border:1px solid #2A2A2A;
+    background:#161616;
+    border-radius:16px;
+    padding:12px;
+    text-align:center;
+    color:white;
+    cursor:pointer;
+    transition:.3s;
+}
+.role-card:hover{
+    border-color:white;
+    transform:translateY(-2px);
+}
+.role-card.active{
+    background:white;
+    color:black;
+}
+.btn{
+    width:100%;
+    height:56px;
+    border:none;
+    border-radius:12px;
+    background:linear-gradient(135deg, #000, #222);
+    color:white;
+    font-weight:600;
+    cursor:pointer;
+    transition:.3s;
+}
+.btn:hover{
+    transform:translateY(-3px);
+    box-shadow:0 10px 30px rgba(255,255,255,.15);
+}
+.hidden{
+    display:none;
+}
+.toast{
+    position:fixed;
+    bottom:30px;
+    right:30px;
+    background:rgba(0,0,0,0.8);
+    backdrop-filter:blur(8px);
+    padding:12px 20px;
+    border-radius:40px;
+    border-left:4px solid #D4AF37;
+    z-index:1000;
+    font-size:0.875rem;
+    color:white;
+    pointer-events:none;
+    transition:opacity 0.3s;
+}
+@media(max-width:1000px){
+    .container{flex-direction:column;}
+    .left,.right{width:100%; min-height:auto;}
+    h1{font-size:38px;}
+    .right{padding:40px;}
+}
+</style>
 </head>
-<body class="bg-union-dark text-white font-sans min-h-screen flex flex-col overflow-x-hidden">
-
-    <!-- Seamless looping video background -->
-    <div class="video-container">
-        <video id="video1" autoplay muted playsinline class="video-fade">
-            <source src="https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260324_024928_1efd0b0d-6c02-45a8-8847-1030900c4f63.mp4" type="video/mp4">
-        </video>
-        <video id="video2" muted playsinline class="video-hidden">
-            <source src="https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260324_024928_1efd0b0d-6c02-45a8-8847-1030900c4f63.mp4" type="video/mp4">
-        </video>
+<body>
+<div class="container">
+    <div class="left">
+        <div class="logo">🚢 LOGISTICS ERP</div>
+        <div class="badge">ENTERPRISE LOGISTICS PLATFORM</div>
+        <h1>Global Trade & Shipment<br>Management System</h1>
+        <p class="description">Secure platform for customs clearance, shipment tracking, and import/export operations across global trade networks.</p>
+        <ul class="features">
+            <li>✓ Enterprise Security</li>
+            <li>✓ Multi-Role Access</li>
+            <li>✓ Real-Time Tracking</li>
+            <li>✓ Secure Documentation</li>
+        </ul>
+        <div class="stats">
+            <div class="stat-box"><h2>150+</h2><p>Ports</p></div>
+            <div class="stat-box"><h2>25K+</h2><p>Shipments</p></div>
+            <div class="stat-box"><h2>99.9%</h2><p>Uptime</p></div>
+        </div>
+      
+        <div class="global-trade-map">
+            <div class="map-header"><div class="map-title"><span class="map-status-dot"></span> LIVE GLOBAL TRADE CORRIDORS</div><div class="map-legend">Global Nodes Connected</div></div>
+            <div class="map-svg-container">
+                <svg viewBox="0 0 1000 450" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M70,140 L120,120 L160,70 L260,60 L290,110 L250,150 L280,180 L230,220 L190,200 L160,230 L130,200 L90,200 Z" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.15)" stroke-width="1" />
+                    <path d="M230,230 L260,230 L310,270 L330,320 L290,410 L260,430 L240,380 L210,310 L210,260 Z" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.15)" stroke-width="1" />
+                    <path d="M440,130 L490,90 L560,90 L580,120 L550,160 L500,180 L440,160 Z" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.15)" stroke-width="1" />
+                    <path d="M430,190 L500,180 L560,200 L590,260 L560,330 L520,380 L490,380 L450,290 L410,230 Z" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.15)" stroke-width="1" />
+                    <path d="M560,90 L680,60 L850,70 L910,130 L850,230 L800,270 L730,280 L650,250 L580,170 Z" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.15)" stroke-width="1" />
+                    <path d="M780,330 L840,320 L880,350 L860,400 L800,390 L760,360 Z" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.15)" stroke-width="1" />
+                    <circle cx="180" cy="130" r="5" fill="#FFFFFF" /><circle cx="180" cy="130" r="12" stroke="rgba(255,255,255,0.3)" stroke-width="1" />
+                    <circle cx="270" cy="300" r="4" fill="#FFFFFF" opacity="0.9"/><circle cx="270" cy="300" r="9" stroke="rgba(255,255,255,0.2)" stroke-width="1" />
+                    <circle cx="490" cy="130" r="5" fill="#FFFFFF" /><circle cx="490" cy="130" r="12" stroke="rgba(255,255,255,0.3)" stroke-width="1" />
+                    <circle cx="580" cy="200" r="5" fill="#FFFFFF" /><circle cx="580" cy="200" r="14" stroke="rgba(255,255,255,0.4)" stroke-width="1" />
+                    <circle cx="760" cy="180" r="5" fill="#FFFFFF" /><circle cx="760" cy="180" r="12" stroke="rgba(255,255,255,0.3)" stroke-width="1" />
+                    <circle cx="820" cy="360" r="4" fill="#FFFFFF" opacity="0.9"/><circle cx="820" cy="360" r="9" stroke="rgba(255,255,255,0.2)" stroke-width="1" />
+                    <path class="trade-route" d="M 180 130 Q 335 100 490 130" stroke="rgba(255,255,255,0.5)" stroke-width="1.5" fill="none"/>
+                    <path class="trade-route" d="M 490 130 Q 535 165 580 200" stroke="rgba(255,255,255,0.5)" stroke-width="1.5" fill="none"/>
+                    <path class="trade-route" d="M 580 200 Q 670 200 760 180" stroke="rgba(255,255,255,0.5)" stroke-width="1.5" fill="none"/>
+                    <path class="trade-route" d="M 180 130 Q 225 215 270 300" stroke="rgba(255,255,255,0.3)" stroke-width="1" fill="none"/>
+                    <path class="trade-route" d="M 760 180 Q 790 270 820 360" stroke="rgba(255,255,255,0.3)" stroke-width="1" fill="none"/>
+                </svg>
+            </div>
+        </div>
     </div>
-    <div class="overlay"></div>
-
-    <main class="flex-1 flex flex-col lg:flex-row w-full min-h-screen z-10 relative">
-        
-        <!-- Left Side: Branding -->
-        <div class="w-full lg:w-1/2 flex flex-col justify-center p-10 lg:p-20 relative opacity-0 animate-fade-in" style="animation-delay: 0.2s;">
-            <div class="flex items-center gap-3 mb-16">
-                <div class="w-10 h-10 rounded bg-gradient-to-br from-union-gold to-yellow-600 flex items-center justify-center shadow-lg shadow-union-gold/20">
-                    <i class="fa-solid fa-ship text-union-blue text-xl"></i>
-                </div>
-                <h1 class="text-2xl font-bold tracking-wide">Union<span class="text-union-gold">Enterprises</span></h1>
+    <div class="right">
+        <div class="auth-card">
+            <div class="tabs">
+                <button id="loginTab" class="active">Login</button>
+                <button id="registerTab">Register</button>
             </div>
-            <div class="max-w-md">
-                <h2 class="text-5xl font-light mb-4 leading-tight">Global <span class="font-bold text-union-gold">Trade</span></h2>
-                <p class="text-gray-400 text-lg mb-12">Access your secure dashboard to manage global shipments, track trade compliance, and analyze logistics flows.</p>
-                
-                <div class="relative w-full aspect-video glass-panel rounded-2xl p-6 flex items-center justify-center animate-float group">
-                    <div class="grid grid-cols-3 gap-6 w-full relative z-10">
-                        <div class="flex flex-col items-center gap-3">
-                            <div class="w-14 h-14 rounded-full border border-union-gold/30 flex items-center justify-center bg-union-blue/50 shadow-[0_0_15px_rgba(212,175,55,0.15)]">
-                                <i class="fa-solid fa-globe text-union-gold text-2xl"></i>
-                            </div>
-                            <span class="text-xs text-gray-400 uppercase tracking-widest">Global</span>
-                        </div>
-                        <div class="flex flex-col items-center gap-3 transform -translate-y-4">
-                            <div class="w-16 h-16 rounded-full border border-union-gold/50 flex items-center justify-center bg-union-gold/10 shadow-[0_0_20px_rgba(212,175,55,0.3)] relative">
-                                <i class="fa-solid fa-truck-fast text-union-gold text-3xl"></i>
-                                <span class="absolute -top-1 -right-1 w-3 h-3 bg-green-500 rounded-full animate-pulse"></span>
-                            </div>
-                            <span class="text-xs text-union-gold uppercase tracking-widest font-semibold">Active</span>
-                        </div>
-                        <div class="flex flex-col items-center gap-3">
-                            <div class="w-14 h-14 rounded-full border border-white/10 flex items-center justify-center bg-white/5">
-                                <i class="fa-solid fa-box text-white/70 text-2xl"></i>
-                            </div>
-                            <span class="text-xs text-gray-400 uppercase tracking-widest">Freight</span>
-                        </div>
+            <div class="heading" id="formHeading">
+                <h2>Welcome Back</h2>
+                <p>Access your logistics management portal.</p>
+            </div>
+            <form id="authForm" method="POST">
+                <!-- Login fields (always visible) -->
+                <div class="input-group">
+                    <label>Email Address</label>
+                    <input type="email" id="email" name="email" required>
+                </div>
+                <div class="input-group">
+                    <label>Password</label>
+                    <input type="password" id="password" name="password" required>
+                </div>
+                <!-- Registration extra fields (hidden by default) -->
+                <div id="registerFields" style="display:none;">
+                    <div class="input-group">
+                        <label>Full Name</label>
+                        <input type="text" id="fullname" name="fullname">
                     </div>
-                    <div class="absolute top-1/2 left-1/4 right-1/4 h-[1px] bg-gradient-to-r from-transparent via-union-gold/30 to-transparent -translate-y-1/2 -z-10"></div>
+                    <div class="input-group">
+                        <label>Company Name</label>
+                        <input type="text" id="company" name="company">
+                    </div>
+                    <div class="input-group">
+                        <label>Phone Number</label>
+                        <input type="text" id="phone" name="phone">
+                    </div>
+                    <div class="input-group">
+                        <label>Confirm Password</label>
+                        <input type="password" id="confirm_password" name="confirm_password">
+                    </div>
+                    <div class="roles">
+                        <div class="role-card" data-role="client">👤 Client</div>
+                        <div class="role-card" data-role="clearing_agent">📄 Clearing Agent</div>
+                        <div class="role-card" data-role="shipping_agent">🚢 Shipping Line Agent</div>
+                    </div>
+                    <input type="hidden" id="selectedRole" name="role" value="client">
                 </div>
-            </div>
+                <button type="submit" class="btn" id="submitBtn">Secure Login →</button>
+            </form>
         </div>
+    </div>
+</div>
+<div id="toast" class="toast" style="display:none;"></div>
 
-        <!-- Right Side: Login/Register Card -->
-        <div class="w-full lg:w-1/2 flex items-center justify-center p-6 lg:p-20 relative opacity-0 animate-slide-up" style="animation-delay: 0.4s;">
-            <div class="w-full max-w-md glass-panel rounded-3xl p-8 lg:p-10 shadow-2xl relative overflow-hidden">
-                <div class="absolute top-0 right-0 w-32 h-32 bg-union-gold opacity-10 blur-3xl rounded-full"></div>
+<script>
+const loginTab = document.getElementById('loginTab');
+const registerTab = document.getElementById('registerTab');
+const registerFields = document.getElementById('registerFields');
+const formHeading = document.getElementById('formHeading');
+const submitBtn = document.getElementById('submitBtn');
+const authForm = document.getElementById('authForm');
+const roleCards = document.querySelectorAll('.role-card');
+const selectedRoleInput = document.getElementById('selectedRole');
 
-                <!-- Login Form -->
-                <div id="login-section" class="form-view form-active">
-                    <div class="mb-10 text-center">
-                        <h3 class="text-3xl font-semibold mb-2">Client Login</h3>
-                        <p class="text-sm text-gray-400">Welcome back, please enter your details.</p>
-                    </div>
-                    <form id="login-form" class="space-y-6">
-                        <div class="space-y-2">
-                            <label for="login-email" class="text-sm font-medium text-gray-300 ml-1">Email Address</label>
-                            <div class="relative group">
-                                <div class="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none text-gray-400 group-focus-within:text-union-gold">
-                                    <i class="fa-regular fa-envelope"></i>
-                                </div>
-                                <input type="email" id="login-email" class="w-full bg-white/5 border border-white/10 rounded-xl py-3.5 pl-11 pr-4 text-white placeholder-gray-500 focus:outline-none focus:border-union-gold/50 focus:ring-1 focus:ring-union-gold/50" placeholder="admin@union-enterprises.com" required>
-                            </div>
-                        </div>
-                        <div class="space-y-2">
-                            <label for="login-password" class="text-sm font-medium text-gray-300 ml-1">Password</label>
-                            <div class="relative group">
-                                <div class="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none text-gray-400">
-                                    <i class="fa-solid fa-lock"></i>
-                                </div>
-                                <input type="password" id="login-password" class="w-full bg-white/5 border border-white/10 rounded-xl py-3.5 pl-11 pr-12 text-white placeholder-gray-500 focus:outline-none focus:border-union-gold/50 focus:ring-1 focus:ring-union-gold/50" required>
-                                <button type="button" class="toggle-password absolute inset-y-0 right-0 flex items-center pr-4 text-gray-400 hover:text-white" data-target="login-password">
-                                    <i class="fa-regular fa-eye"></i>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="flex items-center justify-between pt-2">
-                            <div class="flex items-center">
-                                <input id="remember-me" type="checkbox" class="w-4 h-4 rounded border-gray-600 bg-gray-700 text-union-gold accent-union-gold">
-                                <label for="remember-me" class="ml-2 block text-sm text-gray-400 cursor-pointer">Remember me</label>
-                            </div>
-                            <div class="text-sm">
-                                <a href="#" class="font-medium text-union-gold hover:text-union-goldHover hover:underline">Forgot Password?</a>
-                            </div>
-                        </div>
-                        <button type="submit" class="w-full bg-gradient-to-r from-union-gold to-[#e8c65f] text-union-dark font-semibold rounded-xl py-3.5 px-4 transform transition-all duration-300 hover:scale-[1.02] hover:shadow-[0_0_20px_rgba(212,175,55,0.4)]">
-                            Sign In <i class="fa-solid fa-arrow-right ml-2"></i>
-                        </button>
-                    </form>
-                    <p class="mt-8 text-center text-sm text-gray-400">
-                        Don't have an account? 
-                        <button id="show-register" class="font-semibold text-white hover:text-union-gold transition-colors focus:outline-none">Register now</button>
-                    </p>
-                </div>
+function showToast(message, isError = false) {
+    const toast = document.getElementById('toast');
+    toast.textContent = message;
+    toast.style.display = 'block';
+    toast.style.borderLeftColor = isError ? '#ef4444' : '#D4AF37';
+    setTimeout(() => { toast.style.display = 'none'; }, 4000);
+}
 
-                <!-- Registration Form -->
-                <div id="register-section" class="form-view form-hidden">
-                    <div class="mb-8 text-center">
-                        <h3 class="text-3xl font-semibold mb-2">Create Account</h3>
-                        <p class="text-sm text-gray-400">Join our global trade network.</p>
-                    </div>
-                    <form id="register-form" class="space-y-4">
-                        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                            <div class="space-y-2">
-                                <label class="text-xs font-medium text-gray-300 ml-1">Full Name</label>
-                                <div class="relative">
-                                    <div class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-400">
-                                        <i class="fa-regular fa-user text-sm"></i>
-                                    </div>
-                                    <input type="text" id="fullname" class="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-9 pr-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-union-gold/50" placeholder="John Doe" required>
-                                </div>
-                            </div>
-                            <div class="space-y-2">
-                                <label class="text-xs font-medium text-gray-300 ml-1">Company Name</label>
-                                <div class="relative">
-                                    <div class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-400">
-                                        <i class="fa-regular fa-building text-sm"></i>
-                                    </div>
-                                    <input type="text" id="company" class="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-9 pr-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-union-gold/50" placeholder="Logistics Ltd">
-                                </div>
-                            </div>
-                        </div>
-                        <div class="space-y-2">
-                            <label class="text-xs font-medium text-gray-300 ml-1">Business Email</label>
-                            <div class="relative">
-                                <div class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-400">
-                                    <i class="fa-regular fa-envelope text-sm"></i>
-                                </div>
-                                <input type="email" id="reg-email" class="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-9 pr-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-union-gold/50" placeholder="admin@company.com" required>
-                            </div>
-                        </div>
-                        <div class="space-y-2">
-                            <label class="text-xs font-medium text-gray-300 ml-1">Password</label>
-                            <div class="relative">
-                                <div class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-400">
-                                    <i class="fa-solid fa-lock text-sm"></i>
-                                </div>
-                                <input type="password" id="reg-password" class="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-9 pr-10 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-union-gold/50" required>
-                                <button type="button" class="toggle-password absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-white" data-target="reg-password">
-                                    <i class="fa-regular fa-eye"></i>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="flex items-center py-2">
-                            <input id="terms" type="checkbox" class="w-4 h-4 rounded border-gray-600 bg-gray-700 text-union-gold accent-union-gold" required>
-                            <label class="ml-2 block text-xs text-gray-400">
-                                I agree to the <a href="#" class="text-union-gold hover:underline">Terms</a> & <a href="#" class="text-union-gold hover:underline">Privacy</a>
-                            </label>
-                        </div>
-                        <button type="submit" class="w-full bg-gradient-to-r from-union-gold to-[#e8c65f] text-union-dark font-semibold rounded-xl py-3.5 px-4 mt-2 transform transition-all duration-300 hover:scale-[1.02] hover:shadow-[0_0_20px_rgba(212,175,55,0.4)]">
-                            Create Account <i class="fa-solid fa-user-plus ml-2"></i>
-                        </button>
-                    </form>
-                    <p class="mt-6 text-center text-sm text-gray-400">
-                        Already have an account? 
-                        <button id="show-login" class="font-semibold text-white hover:text-union-gold transition-colors focus:outline-none">Sign in</button>
-                    </p>
-                </div>
-            </div>
-        </div>
-    </main>
+loginTab.addEventListener('click', () => {
+    loginTab.classList.add('active');
+    registerTab.classList.remove('active');
+    registerFields.style.display = 'none';
+    formHeading.innerHTML = '<h2>Welcome Back</h2><p>Access your logistics management portal.</p>';
+    submitBtn.innerHTML = 'Secure Login →';
+    // Remove required attributes from registration fields
+    document.getElementById('fullname').required = false;
+    document.getElementById('company').required = false;
+    document.getElementById('phone').required = false;
+    document.getElementById('confirm_password').required = false;
+    document.getElementById('email').required = true;
+    document.getElementById('password').required = true;
+});
 
-    <footer class="w-full py-6 text-center text-xs text-gray-500 relative z-10 opacity-0 animate-fade-in" style="animation-delay: 0.8s;">
-        <p>&copy; 2026 Union Enterprises – Digital Trade System. All rights reserved.</p>
-    </footer>
+registerTab.addEventListener('click', () => {
+    registerTab.classList.add('active');
+    loginTab.classList.remove('active');
+    registerFields.style.display = 'block';
+    formHeading.innerHTML = '<h2>Create Account</h2><p>Join our global trade network.</p>';
+    submitBtn.innerHTML = 'Create Account →';
+    // Set required attributes for registration fields
+    document.getElementById('fullname').required = true;
+    document.getElementById('email').required = true;
+    document.getElementById('password').required = true;
+    document.getElementById('confirm_password').required = true;
+    // Company and phone are optional
+});
 
-    <div id="toast" class="toast" style="display: none;"></div>
+roleCards.forEach(card => {
+    card.addEventListener('click', () => {
+        roleCards.forEach(c => c.classList.remove('active'));
+        card.classList.add('active');
+        const role = card.getAttribute('data-role');
+        selectedRoleInput.value = role;
+    });
+});
 
-    <script>
-        // --- Seamless video looping with crossfade ---
-        (function() {
-            const video1 = document.getElementById('video1');
-            const video2 = document.getElementById('video2');
-            let activeVideo = video1;
-            let standbyVideo = video2;
-            
-            // Preload both videos
-            video1.load();
-            video2.load();
-            
-            // Function to switch with fade
-            function switchVideo() {
-                // Swap roles: active becomes standby, standby becomes active
-                [activeVideo, standbyVideo] = [standbyVideo, activeVideo];
-                
-                // Prepare the new active video: seek to 0 and play
-                activeVideo.currentTime = 0;
-                activeVideo.play().catch(e => console.log('Playback prevented', e));
-                
-                // Fade in the new active video, fade out the old standby
-                activeVideo.classList.remove('video-hidden');
-                activeVideo.classList.add('video-fade');
-                standbyVideo.classList.remove('video-fade');
-                standbyVideo.classList.add('video-hidden');
-            }
-            
-            // When active video ends, trigger crossfade
-            video1.addEventListener('ended', () => {
-                if (activeVideo === video1) switchVideo();
-            });
-            video2.addEventListener('ended', () => {
-                if (activeVideo === video2) switchVideo();
-            });
-            
-            // Start playback (handle autoplay policy)
-            const startVideos = () => {
-                video1.play().catch(e => console.log('Autoplay prevented, user interaction needed'));
-                video2.play().catch(e => console.log('Autoplay prevented'));
-            };
-            
-            // Try to start automatically, but if not allowed, wait for any user click
-            startVideos();
-            document.body.addEventListener('click', startVideos, { once: true });
-        })();
-
-        // --- Authentication & UI (unchanged from previous working version) ---
-        document.addEventListener('DOMContentLoaded', () => {
-            // Password visibility toggle
-            document.querySelectorAll('.toggle-password').forEach(btn => {
-                btn.addEventListener('click', function() {
-                    const targetId = this.getAttribute('data-target');
-                    const input = document.getElementById(targetId);
-                    const icon = this.querySelector('i');
-                    if (input.type === 'password') {
-                        input.type = 'text';
-                        icon.classList.remove('fa-eye');
-                        icon.classList.add('fa-eye-slash');
-                    } else {
-                        input.type = 'password';
-                        icon.classList.remove('fa-eye-slash');
-                        icon.classList.add('fa-eye');
-                    }
-                });
-            });
-
-            // Form switching
-            const loginSection = document.getElementById('login-section');
-            const registerSection = document.getElementById('register-section');
-            const showRegister = document.getElementById('show-register');
-            const showLogin = document.getElementById('show-login');
-
-            showRegister.addEventListener('click', () => {
-                loginSection.classList.remove('form-active');
-                loginSection.classList.add('form-hidden');
-                setTimeout(() => {
-                    registerSection.classList.remove('form-hidden');
-                    registerSection.classList.add('form-active');
-                }, 200);
-            });
-            showLogin.addEventListener('click', () => {
-                registerSection.classList.remove('form-active');
-                registerSection.classList.add('form-hidden');
-                setTimeout(() => {
-                    loginSection.classList.remove('form-hidden');
-                    loginSection.classList.add('form-active');
-                }, 200);
-            });
-
-            function showToast(message, isError = false) {
-                const toast = document.getElementById('toast');
-                toast.textContent = message;
-                toast.style.display = 'block';
-                toast.style.borderLeftColor = isError ? '#ef4444' : '#D4AF37';
-                setTimeout(() => {
-                    toast.style.display = 'none';
-                }, 4000);
-            }
-
-            // Login
-            const loginForm = document.getElementById('login-form');
-            loginForm.addEventListener('submit', async (e) => {
-                e.preventDefault();
-                const email = document.getElementById('login-email').value.trim();
-                const password = document.getElementById('login-password').value;
-                if (!email || !password) { showToast('Please fill all fields', true); return; }
-                const formData = new URLSearchParams();
-                formData.append('action', 'login');
-                formData.append('email', email);
-                formData.append('password', password);
-                try {
-                    const response = await fetch('auth.php', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: formData
-                    });
-                    const data = await response.json();
-                    if (data.success) {
-                        showToast('Login successful! Redirecting...');
-                        setTimeout(() => { window.location.href = data.redirect || 'dashboard.html'; }, 1000);
-                    } else { showToast(data.message, true); }
-                } catch (err) { showToast('Server error. Try again.', true); }
-            });
-
-            // Registration
-            const registerForm = document.getElementById('register-form');
-            registerForm.addEventListener('submit', async (e) => {
-                e.preventDefault();
-                const fullname = document.getElementById('fullname').value.trim();
-                const company = document.getElementById('company').value.trim();
-                const email = document.getElementById('reg-email').value.trim();
-                const password = document.getElementById('reg-password').value;
-                const terms = document.getElementById('terms').checked;
-                if (!fullname || !email || !password) { showToast('Please fill all required fields', true); return; }
-                if (!terms) { showToast('You must agree to the Terms', true); return; }
-                if (password.length < 6) { showToast('Password must be at least 6 characters', true); return; }
-                const formData = new URLSearchParams();
-                formData.append('action', 'register');
-                formData.append('fullname', fullname);
-                formData.append('company', company);
-                formData.append('email', email);
-                formData.append('password', password);
-                try {
-                    const response = await fetch('auth.php', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: formData
-                    });
-                    const data = await response.json();
-                    if (data.success) {
-                        showToast('Registration successful! Please login.');
-                        registerSection.classList.remove('form-active');
-                        registerSection.classList.add('form-hidden');
-                        setTimeout(() => {
-                            loginSection.classList.remove('form-hidden');
-                            loginSection.classList.add('form-active');
-                            document.getElementById('login-email').value = email;
-                        }, 200);
-                    } else { showToast(data.message, true); }
-                } catch (err) { showToast('Server error. Try again.', true); }
-            });
+authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const isLogin = loginTab.classList.contains('active');
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+    
+    if (!email || !password) {
+        showToast('Please fill email and password', true);
+        return;
+    }
+    
+    if (!isLogin) {
+        const fullname = document.getElementById('fullname').value.trim();
+        const confirmPassword = document.getElementById('confirm_password').value;
+        if (!fullname) {
+            showToast('Please enter your full name', true);
+            return;
+        }
+        if (password !== confirmPassword) {
+            showToast('Passwords do not match', true);
+            return;
+        }
+        if (password.length < 6) {
+            showToast('Password must be at least 6 characters', true);
+            return;
+        }
+    }
+    
+    const formData = new URLSearchParams();
+    if (isLogin) {
+        formData.append('action', 'login');
+        formData.append('email', email);
+        formData.append('password', password);
+    } else {
+        formData.append('action', 'register');
+        formData.append('fullname', document.getElementById('fullname').value.trim());
+        formData.append('company', document.getElementById('company').value.trim());
+        formData.append('phone', document.getElementById('phone').value.trim());
+        formData.append('email', email);
+        formData.append('password', password);
+        formData.append('confirm_password', document.getElementById('confirm_password').value);
+        formData.append('role', selectedRoleInput.value);
+    }
+    
+    try {
+        const response = await fetch(window.location.href, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: formData
         });
-    </script>
+        const data = await response.json();
+        if (data.success) {
+            showToast(data.message || (isLogin ? 'Login successful!' : 'Registration successful!'));
+            if (isLogin && data.redirect) {
+                setTimeout(() => { window.location.href = data.redirect; }, 1000);
+            } else if (!isLogin) {
+                // Switch to login tab after registration
+                setTimeout(() => {
+                    loginTab.click();
+                    document.getElementById('email').value = email;
+                    showToast('Please login with your new account');
+                }, 1500);
+            }
+        } else {
+            showToast(data.message || 'An error occurred', true);
+        }
+    } catch (err) {
+        showToast('Server error. Please try again.', true);
+    }
+});
+</script>
 </body>
 </html>

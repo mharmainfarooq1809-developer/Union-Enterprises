@@ -1,55 +1,218 @@
-<?php require_once 'includes/auth_check.php'; ?>
-<?php require_once 'includes/header.php'; ?>
-
 <?php
-$host = 'localhost'; $user = 'root'; $pass = ''; $db = 'ue';
-$conn = new mysqli($host, $user, $pass, $db);
-$tracking_id = $_GET['tracking_id'] ?? '';
-$shipment = null;
+// tracking.php - Track orders using order_id
+require_once 'includes/auth_check.php';
+require_once 'includes/header.php';
+
+$conn = new mysqli('localhost', 'root', '', 'ue');
+if ($conn->connect_error) die("Connection failed: " . $conn->connect_error);
+
+$tracking_id = isset($_GET['tracking_id']) ? trim($_GET['tracking_id']) : '';
+$order = null;
+$timeline = [];
+
 if ($tracking_id) {
-    $stmt = $conn->prepare("SELECT * FROM user_shipments WHERE user_id = ? AND tracking_id = ?");
-    $stmt->bind_param("is", $user_id, $tracking_id);
+    // Find order by order_id (e.g., ORD-2026-001)
+    $stmt = $conn->prepare("SELECT * FROM client_orders WHERE order_id = ? AND user_id = ?");
+    $stmt->bind_param("si", $tracking_id, $user_id);
     $stmt->execute();
-    $shipment = $stmt->get_result()->fetch_assoc();
+    $order = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+
+    if ($order) {
+        // Fetch timeline events
+        $timeline_res = $conn->query("SELECT * FROM order_timeline WHERE order_id = {$order['id']} ORDER BY event_time ASC");
+        while ($row = $timeline_res->fetch_assoc()) {
+            $timeline[] = $row;
+        }
+    }
 }
 ?>
 
-<div class="mb-6">
-    <h1 class="text-3xl font-bold">📍 Track Shipment</h1>
-    <p class="text-gray-400">Enter your tracking ID to see real-time progress.</p>
-</div>
-
-<div class="glass-card p-6 mb-8">
-    <form method="GET" class="flex flex-col md:flex-row gap-4">
-        <input type="text" name="tracking_id" value="<?php echo htmlspecialchars($tracking_id); ?>" placeholder="e.g., TRK-1001" class="flex-1 bg-white/10 border border-white/20 rounded-lg px-4 py-3 focus:outline-none focus:border-union-gold">
-        <button type="submit" class="btn-primary px-6 py-3">Track</button>
-    </form>
-</div>
-
-<?php if ($shipment): ?>
-<div class="glass-card p-6">
-    <h2 class="text-xl font-semibold mb-4">Shipment <?php echo $shipment['tracking_id']; ?></h2>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-        <div><strong>Origin:</strong> <?php echo $shipment['origin']; ?></div>
-        <div><strong>Destination:</strong> <?php echo $shipment['destination']; ?></div>
-        <div><strong>Current Status:</strong> <span class="status-badge <?php echo $shipment['status']; ?>"><?php echo $shipment['status']; ?></span></div>
-        <div><strong>Last Update:</strong> <?php echo $shipment['updated_at']; ?></div>
+<div class="dashboard-container">
+    <!-- Header with back link -->
+    <div class="dashboard-header">
+        <div>
+            <h1>Track Shipment</h1>
+            <p>Enter your Order ID to see real‑time progress.</p>
+        </div>
     </div>
-    <div class="timeline-steps flex justify-between items-center flex-wrap gap-2 mt-4">
-        <?php
-        $steps = ['Created', 'Processing', 'In WeBOC', 'Cleared', 'Delivered'];
-        $currentStep = array_search($shipment['status'], $steps);
-        foreach ($steps as $idx => $step): ?>
-            <div class="flex-1 text-center">
-                <div class="w-8 h-8 rounded-full mx-auto <?php echo $idx <= $currentStep ? 'bg-union-gold text-black' : 'bg-white/20'; ?> flex items-center justify-center"><?php echo $idx+1; ?></div>
-                <div class="text-xs mt-2"><?php echo $step; ?></div>
+
+    <!-- Search Form -->
+    <div class="glass-card" style="margin-bottom: 32px;">
+        <form method="GET" class="track-form">
+            <input type="text" name="tracking_id" value="<?php echo htmlspecialchars($tracking_id); ?>" 
+                   placeholder="e.g., ORD-2026-001" class="track-input">
+            <button type="submit" class="track-btn">Track</button>
+        </form>
+    </div>
+
+    <?php if ($order): ?>
+        <!-- Shipment Details -->
+        <div class="glass-card" style="margin-bottom: 32px;">
+            <h2 class="section-title">Shipment Details</h2>
+            <div class="shipment-grid">
+                <div><span class="label">Order ID</span><span class="value"><?php echo htmlspecialchars($order['order_id']); ?></span></div>
+                <div><span class="label">Origin</span><span class="value"><?php echo htmlspecialchars($order['origin_country']); ?></span></div>
+                <div><span class="label">Destination</span><span class="value"><?php echo htmlspecialchars($order['destination_country']); ?></span></div>
+                <div><span class="label">Cargo Type</span><span class="value"><?php echo htmlspecialchars($order['cargo_type']); ?></span></div>
+                <div><span class="label">Weight (kg)</span><span class="value"><?php echo number_format($order['weight'], 2); ?></span></div>
+                <div><span class="label">Shipping Method</span><span class="value"><?php echo htmlspecialchars($order['shipping_method']); ?></span></div>
+                <div><span class="label">Current Status</span><span class="status-badge <?php echo strtolower(str_replace(' ', '-', $order['status'])); ?>"><?php echo htmlspecialchars($order['status']); ?></span></div>
+                <div><span class="label">Order Date</span><span class="value"><?php echo date('d-m-Y H:i', strtotime($order['created_at'])); ?></span></div>
             </div>
-            <?php if ($idx < count($steps)-1): ?><div class="flex-1 h-0.5 <?php echo $idx < $currentStep ? 'bg-union-gold' : 'bg-white/20'; ?>"></div><?php endif; ?>
-        <?php endforeach; ?>
-    </div>
+        </div>
+
+        <!-- Timeline -->
+        <div class="glass-card">
+            <h2 class="section-title">Shipment Timeline</h2>
+            <?php if (count($timeline) > 0): ?>
+                <div class="timeline">
+                    <?php foreach ($timeline as $event): ?>
+                        <div class="timeline-item">
+                            <div class="timeline-date"><?php echo date('d-m-Y H:i', strtotime($event['event_time'])); ?></div>
+                            <div class="timeline-status"><?php echo htmlspecialchars($event['status']); ?></div>
+                            <div class="timeline-desc"><?php echo htmlspecialchars($event['description']); ?></div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php else: ?>
+                <div class="empty-state">No timeline events yet.</div>
+            <?php endif; ?>
+        </div>
+    <?php elseif ($tracking_id): ?>
+        <div class="glass-card">
+            <div class="empty-state">❌ No order found with ID: <?php echo htmlspecialchars($tracking_id); ?></div>
+        </div>
+    <?php endif; ?>
 </div>
-<?php elseif ($tracking_id): ?>
-<div class="glass-card p-6 text-center text-red-400">No shipment found with that tracking ID.</div>
-<?php endif; ?>
+
+<style>
+/* Black & white theme (matching dashboard) */
+.dashboard-container {
+    max-width: 1400px;
+    margin: 0 auto;
+}
+.dashboard-header {
+    margin-bottom: 32px;
+}
+.dashboard-header h1 {
+    font-size: 2rem;
+    font-weight: 700;
+    margin-bottom: 0.25rem;
+}
+.dashboard-header p {
+    color: var(--muted);
+}
+.glass-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 28px;
+    transition: 0.2s;
+}
+.glass-card:hover {
+    background: var(--card-hover);
+    border-color: #3a3a3a;
+}
+.section-title {
+    font-size: 1.3rem;
+    font-weight: 600;
+    margin-bottom: 20px;
+}
+.track-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+.track-input {
+    flex: 1;
+    padding: 14px 20px;
+    background: #1a1a1a;
+    border: 1px solid var(--border);
+    border-radius: 40px;
+    color: white;
+    font-size: 0.9rem;
+}
+.track-input:focus {
+    outline: none;
+    border-color: white;
+}
+.track-btn {
+    background: white;
+    color: black;
+    padding: 14px 28px;
+    border-radius: 40px;
+    font-weight: 600;
+    border: none;
+    cursor: pointer;
+    transition: 0.2s;
+}
+.track-btn:hover {
+    opacity: 0.85;
+    transform: translateY(-2px);
+}
+.shipment-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 20px;
+}
+.shipment-grid > div {
+    display: flex;
+    justify-content: space-between;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+}
+.label {
+    color: var(--muted);
+    font-weight: 500;
+}
+.value {
+    font-weight: 500;
+}
+.status-badge {
+    display: inline-block;
+    padding: 5px 12px;
+    border-radius: 40px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    background: #1f1f1f;
+    color: #ddd;
+}
+.status-badge.delivered { background: #1a2a1a; color: #aaa; }
+.status-badge.in-transit { background: #1a1a2a; color: #aaa; }
+.status-badge.approved, .status-badge.processing { background: #2a2a1a; color: #ddd; }
+.status-badge.pending-review { background: #222; color: #999; }
+.timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+.timeline-item {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    padding: 16px;
+    background: #1a1a1a;
+    border-radius: 16px;
+    border-left: 3px solid white;
+}
+.timeline-date {
+    min-width: 160px;
+    font-weight: 500;
+    color: var(--muted);
+}
+.timeline-status {
+    min-width: 140px;
+    font-weight: 600;
+}
+.timeline-desc {
+    flex: 1;
+}
+.empty-state {
+    text-align: center;
+    padding: 40px;
+    color: var(--muted);
+}
+</style>
 
 <?php require_once 'includes/footer.php'; ?>

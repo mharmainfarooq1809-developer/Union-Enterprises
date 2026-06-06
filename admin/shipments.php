@@ -1,124 +1,153 @@
 <?php
-require_once 'includes/auth_check.php';
-require_once 'includes/db.php';
+// admin/shipments.php
+require_once __DIR__ . '/admin_auth_check.php';
+require_once __DIR__ . '/../includes/db.php'; // assuming this creates $conn
 
-// Process form submissions FIRST (before any output)
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_shipment'])) {
-    $tracking_id = 'TRK-' . time() . rand(100, 999);
+// Optional: allow admin to manually create an order (for testing)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['manual_order'])) {
+    $tracking = 'TRK-' . time();
     $origin = $_POST['origin'];
     $destination = $_POST['destination'];
-    $client_id = $_POST['client_id'];
-    $agent_id = !empty($_POST['agent_id']) ? $_POST['agent_id'] : NULL;
-
-    $stmt = $conn->prepare("INSERT INTO shipments (tracking_id, origin, destination, user_id, assigned_agent_id, status, workflow_step) VALUES (?, ?, ?, ?, ?, 'Pending', 1)");
-    $stmt->bind_param("sssii", $tracking_id, $origin, $destination, $client_id, $agent_id);
-    $stmt->execute();
-    header("Location: shipments.php");
-    exit;
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_shipment'])) {
-    $id = $_POST['shipment_id'];
-    $status = $_POST['status'];
-    $agent_id = !empty($_POST['agent_id']) ? $_POST['agent_id'] : NULL;
+    $cargo = $_POST['cargo_type'];
+    $container = $_POST['container_type'];
+    $weight = $_POST['weight'];
+    $qty = $_POST['quantity'];
+    $method = $_POST['shipping_method'];
+    $user_id = $_POST['client_id'];
     
-    $stmt = $conn->prepare("UPDATE shipments SET status = ?, assigned_agent_id = ? WHERE id = ?");
-    $stmt->bind_param("sii", $status, $agent_id, $id);
+    $order_id = 'ORD-' . date('Y') . '-' . rand(100,999);
+    $stmt = $conn->prepare("INSERT INTO client_orders (order_id, user_id, origin_country, destination_country, cargo_type, container_type, weight, quantity, shipping_method, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Review')");
+    $stmt->bind_param("sissssdiis", $order_id, $user_id, $origin, $destination, $cargo, $container, $weight, $qty, $method);
     $stmt->execute();
-    header("Location: shipments.php");
+    $new_id = $conn->insert_id;
+    // Add timeline entry
+    $conn->query("INSERT INTO order_timeline (order_id, status, description) VALUES ($new_id, 'Pending Review', 'Order created manually by admin')");
+    header("Location: shipments.php?created=1");
     exit;
 }
 
-// NOW include header (which outputs HTML)
-require_once 'includes/header.php';
+// Fetch all client orders with client name
+$orders = $conn->query("
+    SELECT co.*, u.name as client_name, u.company 
+    FROM client_orders co
+    JOIN users u ON co.user_id = u.id
+    ORDER BY co.created_at DESC
+");
 
-// Fetch data for display
-$shipments = $conn->query("SELECT s.*, u.name as client_name, a.name as agent_name 
-                           FROM shipments s 
-                           LEFT JOIN users u ON s.user_id = u.id 
-                           LEFT JOIN users a ON s.assigned_agent_id = a.id 
-                           ORDER BY s.id DESC");
+// For manual order dropdown
 $clients = $conn->query("SELECT id, name FROM users WHERE role = 'client'");
-$agents = $conn->query("SELECT id, name FROM users WHERE role = 'agent'");
 ?>
 
-<div class="mb-6">
-    <h1 class="text-3xl font-bold">📦 Shipment Management</h1>
-    <p class="text-gray-400">Create and assign shipments to agents</p>
+<?php require_once 'includes/header.php'; ?>
+
+<div class="page-title">
+    <h1>📦 Shipment Orders</h1>
+    <p>Manage and invoice client orders</p>
 </div>
 
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-    <!-- Create New Shipment Form -->
-    <div class="glass-card">
-        <h2 class="text-xl font-semibold mb-4">➕ New Shipment</h2>
-        <form method="POST" class="space-y-4">
-            <input type="text" name="origin" placeholder="Origin (e.g., Shanghai)" class="w-full bg-white/10 border border-white/20 rounded-lg p-3" required>
-            <input type="text" name="destination" placeholder="Destination (e.g., Karachi)" class="w-full bg-white/10 border border-white/20 rounded-lg p-3" required>
-            <select name="client_id" required class="w-full bg-white/10 border border-white/20 rounded-lg p-3">
-                <option value="">-- Select Client --</option>
-                <?php while($c = $clients->fetch_assoc()): ?>
-                    <option value="<?php echo $c['id']; ?>"><?php echo htmlspecialchars($c['name']); ?></option>
-                <?php endwhile; ?>
-            </select>
-            <select name="agent_id" class="w-full bg-white/10 border border-white/20 rounded-lg p-3">
-                <option value="">-- Assign to Agent (optional) --</option>
-                <?php $agents->data_seek(0); while($a = $agents->fetch_assoc()): ?>
-                    <option value="<?php echo $a['id']; ?>"><?php echo htmlspecialchars($a['name']); ?></option>
-                <?php endwhile; ?>
-            </select>
-            <button type="submit" name="create_shipment" class="btn-primary w-full">Create Shipment</button>
-        </form>
-    </div>
+<?php if (isset($_GET['created'])): ?>
+    <div class="alert-success">✅ Order created successfully. Now you can generate an invoice.</div>
+<?php endif; ?>
 
-    <!-- Existing Shipments List with Agent Assignment -->
-    <div class="glass-card">
-        <h2 class="text-xl font-semibold mb-4">📋 Existing Shipments</h2>
-        <div class="overflow-x-auto">
-            <table class="data-table">
-                <thead>
-                    <tr><th>ID</th><th>Tracking</th><th>Client</th><th>Route</th><th>Status</th><th>Agent</th><th>Action</th></tr>
-                </thead>
-                <tbody>
-                    <?php while($s = $shipments->fetch_assoc()): ?>
-                    <form method="POST" class="inline">
-                        <input type="hidden" name="shipment_id" value="<?php echo $s['id']; ?>">
-                        <tr>
-                            <td><?php echo $s['id']; ?></td>
-                            <td><?php echo $s['tracking_id']; ?></td>
-                            <td><?php echo htmlspecialchars($s['client_name'] ?? 'N/A'); ?></td>
-                            <td><?php echo htmlspecialchars($s['origin'] . ' → ' . $s['destination']); ?></td>
-                            <td>
-                                <select name="status" class="bg-white/10 border border-white/20 rounded-lg px-2 py-1 text-sm">
-                                    <option <?php echo $s['status']=='Pending'?'selected':''; ?>>Pending</option>
-                                    <option <?php echo $s['status']=='Processing'?'selected':''; ?>>Processing</option>
-                                    <option <?php echo $s['status']=='In WeBOC'?'selected':''; ?>>In WeBOC</option>
-                                    <option <?php echo $s['status']=='Cleared'?'selected':''; ?>>Cleared</option>
-                                    <option <?php echo $s['status']=='Delivered'?'selected':''; ?>>Delivered</option>
-                                </select>
-                            </td>
-                            <td>
-                                <select name="agent_id" class="bg-white/10 border border-white/20 rounded-lg px-2 py-1 text-sm">
-                                    <option value="">-- None --</option>
-                                    <?php
-                                    $all_agents = $conn->query("SELECT id, name FROM users WHERE role = 'agent'");
-                                    while($a = $all_agents->fetch_assoc()):
-                                    ?>
-                                    <option value="<?php echo $a['id']; ?>" <?php echo $s['assigned_agent_id'] == $a['id'] ? 'selected' : ''; ?>>
-                                        <?php echo htmlspecialchars($a['name']); ?>
-                                    </option>
-                                    <?php endwhile; ?>
-                                </select>
-                            </td>
-                            <td>
-                                <button type="submit" name="update_shipment" class="btn-primary text-sm px-3 py-1">Save</button>
-                            </td>
-                        </tr>
-                    </form>
-                    <?php endwhile; ?>
-                </tbody>
-            </table>
+<!-- Orders Table -->
+<div class="glass-card">
+    <h2><i class="fas fa-list"></i> All Client Orders</h2>
+    <div class="overflow-auto">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Order ID</th>
+                    <th>Client</th>
+                    <th>Route</th>
+                    <th>Cargo</th>
+                    <th>Weight</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php while($order = $orders->fetch_assoc()): ?>
+                <tr>
+                    <td><?php echo htmlspecialchars($order['order_id']); ?></td>
+                    <td><?php echo htmlspecialchars($order['company'] ?: $order['client_name']); ?></td>
+                    <td><?php echo $order['origin_country']; ?> → <?php echo $order['destination_country']; ?></td>
+                    <td><?php echo $order['cargo_type']; ?></td>
+                    <td><?php echo $order['weight']; ?> kg</td>
+                    <td>
+                        <span class="status-badge status-<?php echo strtolower(str_replace(' ', '-', $order['status'])); ?>">
+                            <?php echo $order['status']; ?>
+                        </span>
+                    </td>
+                    <td><?php echo date('Y-m-d', strtotime($order['created_at'])); ?></td>
+                    <td>
+                        <a href="order_details.php?id=<?php echo $order['id']; ?>" class="btn-primary" style="padding: 6px 14px; font-size: 0.8rem;">
+                            <i class="fas fa-eye"></i> View & Invoice
+                        </a>
+                    </td>
+                </tr>
+                <?php endwhile; ?>
+                <?php if ($orders->num_rows === 0): ?>
+                <tr><td colspan="8" class="text-center" style="padding: 40px;">No orders yet. Clients can place orders from the portal.</td></tr>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Optional: Manual order creation for admin (useful for testing / offline orders) -->
+<div class="glass-card gold-border" style="margin-top: 20px;">
+    <h2><i class="fas fa-plus-circle"></i> Manual Order (Admin Only)</h2>
+    <form method="POST" class="two-columns" style="margin-top: 20px;">
+        <div>
+            <label>Origin Country</label>
+            <input type="text" name="origin" required placeholder="e.g., China">
         </div>
-    </div>
+        <div>
+            <label>Destination Country</label>
+            <input type="text" name="destination" required placeholder="e.g., Pakistan">
+        </div>
+        <div>
+            <label>Cargo Type</label>
+            <select name="cargo_type" required>
+                <option>General Cargo</option>
+                <option>Dangerous Goods</option>
+                <option>Perishable</option>
+            </select>
+        </div>
+        <div>
+            <label>Container Type</label>
+            <input type="text" name="container_type" placeholder="20ft / 40ft / etc.">
+        </div>
+        <div>
+            <label>Weight (kg)</label>
+            <input type="number" step="0.01" name="weight" required>
+        </div>
+        <div>
+            <label>Quantity</label>
+            <input type="number" name="quantity" value="1">
+        </div>
+        <div>
+            <label>Shipping Method</label>
+            <select name="shipping_method">
+                <option>Sea Freight (FCL)</option>
+                <option>Sea Freight (LCL)</option>
+                <option>Air Freight</option>
+            </select>
+        </div>
+        <div>
+            <label>Select Client</label>
+            <select name="client_id" required>
+                <option value="">-- Choose --</option>
+                <?php while($c = $clients->fetch_assoc()): ?>
+                <option value="<?php echo $c['id']; ?>"><?php echo htmlspecialchars($c['name']); ?></option>
+                <?php endwhile; ?>
+            </select>
+        </div>
+        <div class="flex" style="align-items: flex-end;">
+            <button type="submit" name="manual_order" class="btn-primary">📝 Create Order</button>
+        </div>
+    </form>
 </div>
 
-<?php require_once 'includes/footer.php'; ?>
+<?php require_once '../includes/footer.php'; ?>
